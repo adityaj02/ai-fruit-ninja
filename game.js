@@ -3,10 +3,14 @@
  * CONFIG / PERFORMANCE TUNING
  * ============================
  */
-const SMOOTHING = 0.75;
-const FILTER = 0.6;
-const MAX_PARTICLES = 300;
-const MAX_TRAIL = 8;
+// ✅ USER'S STABLE CURSOR SETTINGS
+const SMOOTHING = 0.75; // High responsiveness
+const FILTER = 0.6;     // Low jitter
+
+const MAX_PARTICLES = 200;      // Limit for FPS
+const MAX_TRAIL = 14;           
+const SNAP_SPEED_THRESHOLD = 20;
+const MAX_VELOCITY = 60;
 
 /**
  * ============================
@@ -54,7 +58,7 @@ class Particle {
         this.speedY = Math.random() * 10 - 5;
         this.color = color;
         this.life = 1.0;
-        this.decay = Math.random() * 0.05 + 0.02;
+        this.decay = Math.random() * 0.05 + 0.03;
     }
     update() {
         this.x += this.speedX;
@@ -113,31 +117,66 @@ class Fruit {
         this.type = this.getRandomType();
         this.x = (Math.random() * 0.8 + 0.1) * w;
         this.y = h + 100;
-        this.gravity = 0.25;
-        this.vy = -Math.sqrt(2 * this.gravity * (h * (0.6 + Math.random() * 0.25)));
-        this.vx = ((w / 2 - this.x) / (w / 2)) * 3 + (Math.random() - 0.5) * 3;
+        
+        // --- PHYSICS TUNING (Higher Arc, Safe) ---
+        // Gravity increases slightly with difficulty later, but starts reasonable
+        const difficulty = Math.min(score / 250, 1);
+        this.gravity = 0.13 + difficulty * 0.05;
+
+        // ✅ FIX 1: Higher Apex (60% to 78% of screen height)
+        // This ensures fruit goes high enough to be fun but stays visible
+        const apexRatio = 0.60 + difficulty * 0.18; // Maxes out around 78% up
+        const targetHeight = h * apexRatio;
+        
+        // Calculate exact velocity needed to reach that height
+        this.vy = -Math.sqrt(2 * this.gravity * targetHeight);
+
+        // Horizontal Movement
+        const sideForce = ((w / 2 - this.x) / (w / 2));
+        this.vx = sideForce * (1.2 + difficulty * 0.8) + (Math.random() - 0.5) * (1.2 + difficulty * 0.6);
+
         this.rotation = 0;
         this.rotationSpeed = (Math.random() - 0.5) * 0.2;
         this.size = 60;
         this.sliced = false;
         this.removed = false;
     }
+
     getRandomType() {
-        const types = [
+        const safeFruits = [
             { emoji: '🍎', color: '#ff4757' },
             { emoji: '🍌', color: '#ffd32a' },
             { emoji: '🍉', color: '#2ecc71' },
             { emoji: '🍊', color: '#ffa502' },
-            { emoji: '🥥', color: '#f1f2f6' },
+            { emoji: '🥥', color: '#f1f2f6' }
+        ];
+        const bombs = [
             { emoji: '💣', color: '#000', isBomb: true }
         ];
-        return types[Math.floor(Math.random() * types.length)];
+
+        // No bombs in the beginning
+        if (score < 50) {
+            return safeFruits[Math.floor(Math.random() * safeFruits.length)];
+        }
+
+        // 15% Bomb chance later
+        return Math.random() < 0.15
+            ? bombs[0]
+            : safeFruits[Math.floor(Math.random() * safeFruits.length)];
     }
+
     update() {
         this.x += this.vx;
         this.y += this.vy;
         this.vy += this.gravity;
         this.rotation += this.rotationSpeed;
+        
+        // ✅ SAFETY: Prevent fruit from going way off-screen top
+        if (this.y < 70) {
+            this.y = 70;
+            this.vy = Math.max(this.vy, 0); // Stop rising
+        }
+
         if (this.y > window.innerHeight + 150) this.removed = true;
     }
     draw(ctx) {
@@ -162,6 +201,7 @@ const videoElement = document.querySelector('.input_video');
 const canvasElement = document.querySelector('.output_canvas');
 const canvasCtx = canvasElement.getContext('2d');
 
+// UI Elements
 const scoreEl = document.getElementById('score');
 const livesEl = document.getElementById('lives');
 const startBtn = document.getElementById('start-btn');
@@ -169,12 +209,14 @@ const loadingText = document.getElementById('loading-text');
 const startScreen = document.getElementById('start-screen');
 const flashOverlay = document.getElementById('flash-overlay');
 
+// Game State
 let fruits = [], slicedFruits = [], particles = [];
 let score = 0, lives = 5, isGameRunning = false;
 let handX = -100, handY = -100;
 let targetHandX = -100, targetHandY = -100;
 let lastTargetX = 0, lastTargetY = 0;
 let trail = [];
+let handSpeed = 0;
 
 function resizeCanvas() {
     canvasElement.width = window.innerWidth;
@@ -202,18 +244,60 @@ function startGame() {
     scoreEl.innerText = score;
     livesEl.innerText = lives;
 
+    // Safe Start (Delay first fruit)
+    setTimeout(() => {
+        fruits.push(new Fruit(canvasElement.width, canvasElement.height));
+    }, 1500); 
+
     gameLoop();
-    spawnFruitLoop();
 }
 
-function spawnFruitLoop() {
-    if (!isGameRunning) return;
-    if (Math.random() < 0.12 + score * 0.001) {
-        fruits.push(new Fruit(canvasElement.width, canvasElement.height));
-        if (Math.random() < 0.15)
-            fruits.push(new Fruit(canvasElement.width, canvasElement.height));
+// Spawning Logic
+let lastSpawnTime = 0;
+let spawnInterval = 800; 
+
+// ✅ DIFFICULTY: VERY SLOW START -> GRADUAL SPEED UP
+function handleSpawning(delta) {
+    lastSpawnTime += delta;
+
+    let maxFruits;
+    let baseInterval;
+
+    if (score < 20) {
+        // Phase 1: Adaptation (Single fruit, very slow)
+        maxFruits = 1;
+        baseInterval = 1400; // Tweaked for flow
+    } else if (score < 60) {
+        // Phase 2: Gentle (2 fruits, slow)
+        maxFruits = 2;
+        baseInterval = 1600;
+    } else if (score < 150) {
+        // Phase 3: Normal
+        maxFruits = 3;
+        baseInterval = 1200;
+    } else if (score < 250) {
+        // Phase 4: Fast
+        maxFruits = 4;
+        baseInterval = 900;
+    } else {
+        // Phase 5: Arcade Limit
+        maxFruits = 5;
+        baseInterval = 750;
     }
-    setTimeout(spawnFruitLoop, 500);
+
+    // Gentle adjustment
+    spawnInterval = Math.max(baseInterval - score * 0.9, 520);
+
+    if (lastSpawnTime >= spawnInterval && fruits.length < maxFruits) {
+        fruits.push(new Fruit(canvasElement.width, canvasElement.height));
+
+        // Rare double spawn only late game
+        if (score > 100 && Math.random() < 0.15 && fruits.length < maxFruits) {
+            fruits.push(new Fruit(canvasElement.width, canvasElement.height));
+        }
+
+        lastSpawnTime = 0;
+    }
 }
 
 function createExplosion(x, y, color) {
@@ -222,8 +306,10 @@ function createExplosion(x, y, color) {
 }
 
 function createBombExplosion(x, y) {
-    flashOverlay.style.opacity = '0.9';
-    setTimeout(() => flashOverlay.style.opacity = '0', 100);
+    if(flashOverlay) {
+        flashOverlay.style.opacity = '0.9';
+        setTimeout(() => flashOverlay.style.opacity = '0', 100);
+    }
     document.body.classList.add('shake-active');
     setTimeout(() => document.body.classList.remove('shake-active'), 500);
 
@@ -262,30 +348,87 @@ function gameOver() {
  * GAME LOOP
  * ============================
  */
-function gameLoop() {
-    if (!isGameRunning) return;
+let lastTime = performance.now();
 
+function gameLoop(now = performance.now()) {
+    if (!isGameRunning) return;
+    
+    const delta = now - lastTime;
+    lastTime = now;
+
+    // Logic updates
+    handleSpawning(delta);
+
+    // --- ✅ STABLE MOTION (User's Preference) ---
+    const prevHandX = handX;
+    const prevHandY = handY;
+
+    // Smoothly interpolate towards the target
     handX += (targetHandX - handX) * SMOOTHING;
     handY += (targetHandY - handY) * SMOOTHING;
 
+    // Calculate speed for effects & hit forgiveness
+    handSpeed = Math.hypot(handX - prevHandX, handY - prevHandY); 
+
     canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
 
+    // Update Trail
     trail.push({ x: handX, y: handY });
     if (trail.length > MAX_TRAIL) trail.shift();
 
-    canvasCtx.shadowBlur = 12;
-    canvasCtx.shadowColor = 'cyan';
-    canvasCtx.lineCap = 'round';
-    for (let i = 0; i < trail.length - 1; i++) {
-        canvasCtx.beginPath();
-        canvasCtx.moveTo(trail[i].x, trail[i].y);
-        canvasCtx.lineTo(trail[i + 1].x, trail[i + 1].y);
-        canvasCtx.lineWidth = (i / trail.length) * 8;
-        canvasCtx.strokeStyle = `rgba(0,255,255,${i / trail.length})`;
-        canvasCtx.stroke();
-    }
-    canvasCtx.shadowBlur = 0;
+    // --- TRAIL RENDERING ---
+    if (trail.length > 1) {
+        const g = canvasCtx.createLinearGradient(
+            trail[0].x, trail[0].y,
+            trail[trail.length - 1].x, trail[trail.length - 1].y
+        );
+        g.addColorStop(0, "rgba(0,255,255,0)");    // Fade out
+        g.addColorStop(0.5, "rgba(0,255,255,0.8)"); // Body
+        g.addColorStop(1, "#ffffff");               // Tip
 
+        canvasCtx.strokeStyle = g;
+        canvasCtx.lineCap = "round";
+        canvasCtx.lineJoin = "round";
+        canvasCtx.shadowBlur = 0; // Performance: No shadow on trail
+
+        canvasCtx.beginPath();
+        for (let i = 0; i < trail.length - 1; i++) {
+            // Visual Hack: Boost width based on speed
+            const trailWidth = (i / trail.length) * (10 + Math.min(30, handSpeed) * 0.7);
+            canvasCtx.lineWidth = trailWidth;
+            
+            canvasCtx.beginPath();
+            canvasCtx.moveTo(trail[i].x, trail[i].y);
+            canvasCtx.lineTo(trail[i + 1].x, trail[i + 1].y);
+            canvasCtx.stroke();
+        }
+    }
+
+    // --- NEON BLADE SNAP ---
+    if (handSpeed > 15) {
+        canvasCtx.shadowBlur = 45;
+        canvasCtx.shadowColor = "#00ffff";
+    }
+
+    // --- Neon Tip Visual ---
+    if (handSpeed > SNAP_SPEED_THRESHOLD) {
+        canvasCtx.beginPath();
+        canvasCtx.arc(handX, handY, 22 + handSpeed * 0.4, 0, Math.PI * 2);
+
+        const glow = canvasCtx.createRadialGradient(
+            handX, handY, 0,
+            handX, handY, 30
+        );
+        glow.addColorStop(0, "rgba(255,255,255,0.9)");
+        glow.addColorStop(0.4, "rgba(0,255,255,0.8)");
+        glow.addColorStop(1, "rgba(0,255,255,0)");
+
+        canvasCtx.fillStyle = glow;
+        canvasCtx.fill();
+    }
+    canvasCtx.shadowBlur = 0; // Reset after snap
+
+    // --- FRUIT LOGIC ---
     for (let i = fruits.length - 1; i >= 0; i--) {
         const fruit = fruits[i];
         fruit.update();
@@ -293,7 +436,18 @@ function gameLoop() {
 
         const dx = handX - fruit.x;
         const dy = handY - fruit.y;
-        const hitRadius = fruit.size * 1.1;
+        
+        // ✅ FIX 2: FAIR BOMB LOGIC
+        let hitRadius;
+        if (fruit.type.isBomb) {
+            // Bombs have a SMALLER, FIXED hit radius
+            // They ignore speed forgiveness, so you don't hit them by accident
+            hitRadius = fruit.size * 0.75; 
+        } else {
+            // Fruits get huge hitboxes when you move fast
+            const forgiveness = 1.0 + (handSpeed * 0.05); 
+            hitRadius = fruit.size * forgiveness;
+        }
 
         if (!fruit.sliced && dx * dx + dy * dy < hitRadius * hitRadius) {
             fruit.sliced = true;
@@ -316,20 +470,21 @@ function gameLoop() {
         if (fruit.removed && !fruit.sliced && !fruit.type.isBomb) {
             lives--;
             livesEl.innerText = lives;
-            fruit.sliced = true;
+            fruit.sliced = true; 
         }
 
         if (fruit.removed || fruit.sliced) fruits.splice(i, 1);
     }
 
+    // --- RENDER PARTICLES & SLICES ---
     slicedFruits = slicedFruits.filter(f => (f.update(), f.draw(canvasCtx), f.life > 0));
     particles = particles.filter(p => (p.update(), p.draw(canvasCtx), p.life > 0));
 
-    // Cursor (1.75x)
+    // Cursor
     canvasCtx.beginPath();
-    canvasCtx.arc(handX, handY, 10.5, 0, Math.PI * 2);
+    canvasCtx.arc(handX, handY, 16, 0, Math.PI * 2);
     canvasCtx.fillStyle = "#fff";
-    canvasCtx.shadowBlur = 12;
+    canvasCtx.shadowBlur = 22;
     canvasCtx.shadowColor = "cyan";
     canvasCtx.fill();
     canvasCtx.shadowBlur = 0;
@@ -340,7 +495,7 @@ function gameLoop() {
 
 /**
  * ============================
- * MEDIAPIPE
+ * MEDIAPIPE HAND TRACKING
  * ============================
  */
 function onResults(results) {
@@ -349,6 +504,8 @@ function onResults(results) {
         const rawX = tip.x * canvasElement.width;
         const rawY = tip.y * canvasElement.height;
 
+        // ✅ STABLE TRACKING (From your preferred code)
+        // Simple low-pass filter to remove jitter
         targetHandX = lastTargetX + (rawX - lastTargetX) * FILTER;
         targetHandY = lastTargetY + (rawY - lastTargetY) * FILTER;
 
@@ -366,6 +523,7 @@ const hands = new Hands({
     locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
 });
 
+// Max FPS Config
 hands.setOptions({
     maxNumHands: 1,
     modelComplexity: 0,
@@ -375,13 +533,16 @@ hands.setOptions({
 
 hands.onResults(onResults);
 
+// Low Res for FPS
 const camera = new Camera(videoElement, {
     onFrame: async () => await hands.send({ image: videoElement }),
-    width: 640,
-    height: 480
+    width: 480,
+    height: 360
 });
 
 camera.start().then(() => {
     loadingText.style.display = 'none';
     startBtn.style.display = 'block';
 });
+
+startBtn.addEventListener('click', startGame);

@@ -5,31 +5,43 @@
   <title>AI Fruit Ninja</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-  <!-- MediaPipe CDN (ALL REQUIRED) -->
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
 
-  <!-- Styles -->
   <link rel="stylesheet" href="./styles.css" />
+
+  <style>
+    .rules-container {
+      background: rgba(0, 0, 0, 0.6);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      padding: 20px;
+      border-radius: 15px;
+      margin: 20px auto;
+      max-width: 300px;
+      text-align: left;
+      color: #f0f0f0;
+      font-size: 1.1rem;
+      line-height: 1.8;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+    }
+    .rules-container p { margin: 0; }
+    .highlight { color: #ffeb3b; font-weight: bold; }
+    .bad { color: #ff5252; font-weight: bold; }
+  </style>
 </head>
 
 <body>
 
-  <!-- Flash effect for bomb -->
   <div id="flash-overlay"></div>
 
-  <!-- GAME CONTAINER -->
   <div id="game-container">
 
-    <!-- Webcam feed -->
     <video class="input_video" autoplay playsinline></video>
 
-    <!-- Canvas for game rendering -->
     <canvas class="output_canvas"></canvas>
 
-    <!-- UI Overlay -->
     <div id="ui-layer">
       <div class="score-board">
         Score: <span id="score">0</span>
@@ -39,14 +51,20 @@
       </div>
     </div>
 
-    <!-- Start / Game Over Screen -->
     <div id="start-screen">
-      <h1>AI Fruit Ninja</h1>
-      <p>Use your index finger to slice</p>
-      <div id="loading-text">Initializing camera...</div>
+      <h1 style="font-size: 3rem; text-shadow: 0 0 10px cyan;">AI Fruit Ninja</h1>
+      
+      <div class="rules-container">
+        <p>🖐️ Use <b>Index Finger</b> to slice</p>
+        <p>🍎 Slice <span class="highlight">Fruits</span> to score</p>
+        <p>💣 Avoid <span class="bad">Bombs</span> (-1 Life)</p>
+        <p>❤️ <b>5 Lives</b> - Don't drop fruit!</p>
+      </div>
+
+      <div id="loading-text" style="margin-bottom: 20px; color: cyan;">Initializing AI Camera...</div>
+      
       <button
         id="start-btn"
-        onclick="startGame()"
         style="display: none;"
       >
         Start Game
@@ -55,7 +73,6 @@
 
   </div>
 
-  <!-- Game Logic -->
   <script src="./game.js"></script>
 
 </body>
